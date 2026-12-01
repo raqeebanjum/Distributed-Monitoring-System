@@ -42,7 +42,7 @@ func main() {
 	defer stop()
 
 	// 10 seconds is the server's default check timeout (PROJECT.md section 7).
-	result := checker.New(10 * time.Second).Check(ctx, rawURL, expected)
+	result := checker.New(10*time.Second).Check(ctx, rawURL, expected)
 
 	status := "up"
 	if !result.OK {
