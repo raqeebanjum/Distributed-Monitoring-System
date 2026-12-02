@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/model"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
@@ -26,33 +24,16 @@ type checkInput struct {
 
 // toCheck applies the schema defaults and validates the input.
 func (in checkInput) toCheck() (store.Check, error) {
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		return store.Check{}, errors.New("name is required")
+	c := model.Check{
+		Name:            in.Name,
+		URL:             in.URL,
+		IntervalSeconds: in.IntervalSeconds,
+		TimeoutSeconds:  in.TimeoutSeconds,
+		ExpectedStatus:  in.ExpectedStatus,
 	}
-
-	u, err := url.Parse(in.URL)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return store.Check{}, errors.New("url must be an absolute http or https URL")
-	}
-
-	if in.IntervalSeconds == 0 {
-		in.IntervalSeconds = 60
-	}
-	if in.TimeoutSeconds == 0 {
-		in.TimeoutSeconds = 10
-	}
-	if in.ExpectedStatus == 0 {
-		in.ExpectedStatus = 200
-	}
-	if in.IntervalSeconds < 1 {
-		return store.Check{}, errors.New("interval_seconds must be at least 1")
-	}
-	if in.TimeoutSeconds < 1 {
-		return store.Check{}, errors.New("timeout_seconds must be at least 1")
-	}
-	if in.ExpectedStatus < 100 || in.ExpectedStatus > 599 {
-		return store.Check{}, errors.New("expected_status must be between 100 and 599")
+	c.Defaults()
+	if err := c.Validate(); err != nil {
+		return store.Check{}, err
 	}
 
 	enabled := true
@@ -60,16 +41,7 @@ func (in checkInput) toCheck() (store.Check, error) {
 		enabled = *in.Enabled
 	}
 
-	return store.Check{
-		Check: model.Check{
-			Name:            name,
-			URL:             in.URL,
-			IntervalSeconds: in.IntervalSeconds,
-			TimeoutSeconds:  in.TimeoutSeconds,
-			ExpectedStatus:  in.ExpectedStatus,
-		},
-		Enabled: enabled,
-	}, nil
+	return store.Check{Check: c, Enabled: enabled}, nil
 }
 
 // GET /api/checks

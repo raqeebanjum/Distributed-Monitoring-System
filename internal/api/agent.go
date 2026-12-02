@@ -1,14 +1,13 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/auth"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/model"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 )
@@ -27,8 +26,7 @@ func (s *Server) agentOnly(next func(http.ResponseWriter, *http.Request, store.A
 			return
 		}
 
-		sum := sha256.Sum256([]byte(key))
-		agent, err := s.store.GetAgentByKeyHash(r.Context(), hex.EncodeToString(sum[:]))
+		agent, err := s.store.GetAgentByKeyHash(r.Context(), auth.HashAgentKey(key))
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusUnauthorized, "unknown agent key")
 			return

@@ -1,14 +1,12 @@
 package api
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/auth"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/scheduler"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 )
@@ -60,7 +58,7 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key, err := newAgentKey()
+	key, err := auth.NewAgentKey()
 	if err != nil {
 		internalError(w, err)
 		return
@@ -68,8 +66,7 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 
 	// Only the hash is stored. The key goes back to the caller once and can
 	// never be recovered from the database.
-	sum := sha256.Sum256([]byte(key))
-	id, err := s.store.CreateAgent(r.Context(), name, hex.EncodeToString(sum[:]))
+	id, err := s.store.CreateAgent(r.Context(), name, auth.HashAgentKey(key))
 	if errors.Is(err, store.ErrConflict) {
 		writeError(w, http.StatusConflict, "agent name already in use")
 		return
@@ -99,14 +96,4 @@ func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// newAgentKey makes 32 random bytes and returns them hex-encoded (64 chars).
-func newAgentKey() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-
-	return hex.EncodeToString(b), nil
 }
