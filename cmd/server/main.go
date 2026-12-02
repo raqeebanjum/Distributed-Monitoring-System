@@ -1,13 +1,19 @@
 // Command server is the central server: API, scheduler, notifier and web UI.
-// In Phase 2 it serves the JSON API only.
+// For now it serves the JSON API and runs the state scheduler.
 package main
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/api"
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/scheduler"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 )
 
@@ -29,14 +35,42 @@ func main() {
 	}
 	defer st.Close()
 
+	// A context that is cancelled on Ctrl-C or SIGTERM. It stops the cleanup
+	// loop and triggers the graceful HTTP shutdown below.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	sched := scheduler.New(st)
+
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		sched.CleanupLoop(ctx)
+	}()
+
 	srv := &http.Server{
 		Addr:    listenAddr,
-		Handler: api.New(st).Handler(),
+		Handler: api.New(st, sched).Handler(),
 	}
 
+	go func() {
+		<-ctx.Done()
+		// Give in-flight requests a few seconds to finish.
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			slog.Error("shutdown", "err", err)
+		}
+	}()
+
 	slog.Info("server listening", "addr", listenAddr, "db", dbPath)
-	if err := srv.ListenAndServe(); err != nil {
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("server stopped", "err", err)
 		os.Exit(1)
 	}
+
+	// Wait for the cleanup loop to notice the cancelled context before the
+	// deferred Close closes the database.
+	stop()
+	<-cleanupDone
 }
