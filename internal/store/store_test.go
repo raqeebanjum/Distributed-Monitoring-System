@@ -137,3 +137,88 @@ func TestListChecksForAgentFiltersAndReplaces(t *testing.T) {
 		t.Errorf("agent b checks = %+v, want only check %d", got, enabledID)
 	}
 }
+
+// AgentSnapshots returns the two newest results per assigned agent, newest by
+// checked_at and then by id, and ignores agents that are not assigned.
+func TestAgentSnapshotsNewestTwoAndAssignment(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+
+	checkID := mustCreateCheck(t, st, "example", true)
+	agentID, err := st.CreateAgent(ctx, "home", "hash-home")
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	if err := st.SetCheckAgents(ctx, checkID, []int64{agentID}); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+
+	// All three share one timestamp, so the newest is decided by id.
+	at := "2026-01-01T12:00:00Z"
+	for _, ok := range []bool{true, false, true} {
+		if err := st.InsertResult(ctx, agentID, model.Result{
+			CheckID: checkID, CheckedAt: at, OK: ok, StatusCode: 200,
+		}); err != nil {
+			t.Fatalf("insert result: %v", err)
+		}
+	}
+
+	// Results from an agent that is not assigned must be ignored.
+	otherID, err := st.CreateAgent(ctx, "other", "hash-other")
+	if err != nil {
+		t.Fatalf("create other agent: %v", err)
+	}
+	if err := st.InsertResult(ctx, otherID, model.Result{
+		CheckID: checkID, CheckedAt: at, OK: false, StatusCode: 500,
+	}); err != nil {
+		t.Fatalf("insert other result: %v", err)
+	}
+
+	snapshots, err := st.AgentSnapshots(ctx, checkID)
+	if err != nil {
+		t.Fatalf("AgentSnapshots: %v", err)
+	}
+	if len(snapshots) != 1 {
+		t.Fatalf("snapshots = %+v, want one assigned agent", snapshots)
+	}
+
+	got := snapshots[0]
+	if got.AgentID != agentID || !got.LatestOK || !got.HasPrev || got.PrevOK {
+		t.Errorf("snapshot = %+v, want agent %d latest ok, previous failed", got, agentID)
+	}
+}
+
+func TestDeleteResultsBefore(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+
+	checkID := mustCreateCheck(t, st, "example", true)
+	agentID, err := st.CreateAgent(ctx, "home", "hash")
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+
+	for _, checkedAt := range []string{"2020-01-01T00:00:00Z", "2026-01-01T00:00:00Z"} {
+		if err := st.InsertResult(ctx, agentID, model.Result{
+			CheckID: checkID, CheckedAt: checkedAt, OK: true, StatusCode: 200,
+		}); err != nil {
+			t.Fatalf("insert result: %v", err)
+		}
+	}
+
+	n, err := st.DeleteResultsBefore(ctx, "2025-01-01T00:00:00Z")
+	if err != nil {
+		t.Fatalf("DeleteResultsBefore: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("deleted %d rows, want 1", n)
+	}
+
+	var count int
+	if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM results`).Scan(&count); err != nil {
+		t.Fatalf("count results: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("remaining results = %d, want 1", count)
+	}
+}
