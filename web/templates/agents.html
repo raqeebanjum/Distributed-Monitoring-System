@@ -1,0 +1,109 @@
+{{define "content"}}
+<div class="flex items-center justify-between mb-4">
+  <h1 class="text-2xl font-bold">Agents</h1>
+  <button type="button" class="btn btn-primary" onclick="document.getElementById('add-agent').showModal()">Add agent</button>
+</div>
+
+{{if .Error}}
+<div class="alert alert-error mb-4">
+  <span>{{.Error}}</span>
+</div>
+{{end}}
+
+<div class="card bg-base-100 shadow">
+  <div class="card-body p-0">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Status</th>
+          <th>Last seen</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Agents}}
+        <tr>
+          <td class="font-medium">{{.Name}}</td>
+          <td>
+            {{if .Online}}<span class="badge badge-success badge-sm">online</span>
+            {{else}}<span class="badge badge-ghost badge-sm">offline</span>{{end}}
+          </td>
+          <td>{{if .LastSeen}}{{humanTime .LastSeen}}{{else}}<span class="text-base-content/50">never</span>{{end}}</td>
+          <td class="text-right">
+            <form method="post" action="/agents/{{.ID}}/delete" class="inline-block" onsubmit="return confirm('Delete this agent? Its key stops working immediately.')">
+              <button type="submit" class="btn btn-sm btn-error btn-outline">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {{else}}
+        <tr>
+          <td colspan="4" class="text-center text-base-content/60 py-6">No agents yet. Use "Add agent" above.</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<dialog id="add-agent" class="modal">
+  <div class="modal-box">
+    <h3 class="text-lg font-bold mb-4">Add agent</h3>
+    <form method="post" action="/agents">
+      <label class="block mb-3">
+        <span class="text-sm font-medium">Name</span>
+        <input type="text" name="name" class="input input-bordered w-full mt-1" placeholder="home-server" required>
+      </label>
+      <p class="text-sm text-base-content/60 mb-3">The key is generated once and shown only after creation.</p>
+      <div class="modal-action">
+        <button type="submit" class="btn btn-primary">Create</button>
+        <button type="button" class="btn" onclick="document.getElementById('add-agent').close()">Cancel</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+{{if .NewCommand}}
+<dialog id="new-agent" class="modal">
+  <div class="modal-box w-11/12 max-w-2xl">
+    <h3 class="text-lg font-bold">Agent created: {{.NewAgentName}}</h3>
+    <p class="py-2 text-sm">
+      Copy this command now. The key is shown <strong>only once</strong> and cannot be recovered.
+    </p>
+    <pre id="agent-command" class="bg-base-300 rounded-box p-3 text-xs whitespace-pre-wrap break-all">{{.NewCommand}}</pre>
+    <div class="modal-action">
+      <button type="button" id="copy-button" class="btn btn-sm" onclick="copyAgentCommand()">Copy</button>
+      <button type="button" class="btn btn-sm btn-primary" onclick="document.getElementById('new-agent').close()">Done</button>
+    </div>
+  </div>
+</dialog>
+<script>
+  document.getElementById('new-agent').showModal();
+
+  function copyAgentCommand() {
+    const pre = document.getElementById('agent-command');
+    const button = document.getElementById('copy-button');
+
+    function markCopied() {
+      button.textContent = 'Copied';
+    }
+
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(pre.textContent).then(markCopied);
+      return;
+    }
+
+    // Fallback for plain HTTP on a LAN address, where the clipboard API is
+    // unavailable because it needs a secure context.
+    const range = document.createRange();
+    range.selectNodeContents(pre);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.execCommand('copy');
+    markCopied();
+  }
+</script>
+{{end}}
+{{end}}

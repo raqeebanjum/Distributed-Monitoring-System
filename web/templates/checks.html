@@ -1,0 +1,158 @@
+{{define "content"}}
+<div class="flex items-center justify-between mb-4">
+  <h1 class="text-2xl font-bold">Checks</h1>
+  <button type="button" class="btn btn-primary" onclick="document.getElementById('add-check').showModal()">Add check</button>
+</div>
+
+{{if .Error}}
+<div class="alert alert-error mb-4">
+  <span>{{.Error}}</span>
+</div>
+{{end}}
+
+<div class="card bg-base-100 shadow">
+  <div class="card-body p-0">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>URL</th>
+          <th>Interval</th>
+          <th>Expected</th>
+          <th>State</th>
+          <th>Agents</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Checks}}
+        <tr>
+          <td class="font-medium">{{.Name}}</td>
+          <td class="max-w-xs truncate text-base-content/70">{{.URL}}</td>
+          <td>{{.IntervalSeconds}}s</td>
+          <td>{{.ExpectedStatus}}</td>
+          <td>{{template "state_badge" .State}}</td>
+          <td>{{if .AgentNames}}{{.AgentNames}}{{else}}<span class="text-base-content/50">none</span>{{end}}</td>
+          <td class="text-right whitespace-nowrap">
+            <button type="button" class="btn btn-sm" onclick="document.getElementById('edit-check-{{.ID}}').showModal()">Edit</button>
+            <form method="post" action="/checks/{{.ID}}/delete" class="inline-block" onsubmit="return confirm('Delete this check?')">
+              <button type="submit" class="btn btn-sm btn-error btn-outline">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {{else}}
+        <tr>
+          <td colspan="7" class="text-center text-base-content/60 py-6">No checks yet. Use "Add check" above.</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<dialog id="add-check" class="modal">
+  <div class="modal-box">
+    <h3 class="text-lg font-bold mb-4">Add check</h3>
+    <form method="post" action="/checks">
+      <label class="block mb-3">
+        <span class="text-sm font-medium">Name</span>
+        <input type="text" name="name" class="input input-bordered w-full mt-1" required>
+      </label>
+
+      <label class="block mb-3">
+        <span class="text-sm font-medium">URL</span>
+        <input type="url" name="url" class="input input-bordered w-full mt-1" placeholder="https://example.com" required>
+      </label>
+
+      <div class="grid grid-cols-3 gap-3 mb-3">
+        <label class="block">
+          <span class="text-sm font-medium">Interval (s)</span>
+          <input type="number" name="interval_seconds" min="1" value="60" class="input input-bordered w-full mt-1" required>
+        </label>
+        <label class="block">
+          <span class="text-sm font-medium">Timeout (s)</span>
+          <input type="number" name="timeout_seconds" min="1" value="10" class="input input-bordered w-full mt-1" required>
+        </label>
+        <label class="block">
+          <span class="text-sm font-medium">Expected</span>
+          <input type="number" name="expected_status" min="100" max="599" value="200" class="input input-bordered w-full mt-1" required>
+        </label>
+      </div>
+
+      <fieldset class="mb-3">
+        <legend class="text-sm font-medium mb-1">Agents</legend>
+        <div class="space-y-1">
+          {{range .Agents}}
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" name="agent_ids" value="{{.ID}}" class="checkbox checkbox-sm">
+            <span class="text-sm">{{.Name}}</span>
+          </label>
+          {{else}}
+          <p class="text-sm text-base-content/60">No agents yet. Create one on the Agents page first.</p>
+          {{end}}
+        </div>
+      </fieldset>
+
+      <div class="modal-action">
+        <button type="submit" class="btn btn-primary">Save</button>
+        <button type="button" class="btn" onclick="document.getElementById('add-check').close()">Cancel</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+{{range .Checks}}
+<dialog id="edit-check-{{.ID}}" class="modal">
+  <div class="modal-box">
+    <h3 class="text-lg font-bold mb-4">Edit check</h3>
+    <form method="post" action="/checks/{{.ID}}">
+      <label class="block mb-3">
+        <span class="text-sm font-medium">Name</span>
+        <input type="text" name="name" value="{{.Name}}" class="input input-bordered w-full mt-1" required>
+      </label>
+
+      <label class="block mb-3">
+        <span class="text-sm font-medium">URL</span>
+        <input type="url" name="url" value="{{.URL}}" class="input input-bordered w-full mt-1" required>
+      </label>
+
+      <div class="grid grid-cols-3 gap-3 mb-3">
+        <label class="block">
+          <span class="text-sm font-medium">Interval (s)</span>
+          <input type="number" name="interval_seconds" min="1" value="{{.IntervalSeconds}}" class="input input-bordered w-full mt-1" required>
+        </label>
+        <label class="block">
+          <span class="text-sm font-medium">Timeout (s)</span>
+          <input type="number" name="timeout_seconds" min="1" value="{{.TimeoutSeconds}}" class="input input-bordered w-full mt-1" required>
+        </label>
+        <label class="block">
+          <span class="text-sm font-medium">Expected</span>
+          <input type="number" name="expected_status" min="100" max="599" value="{{.ExpectedStatus}}" class="input input-bordered w-full mt-1" required>
+        </label>
+      </div>
+
+      <fieldset class="mb-3">
+        <legend class="text-sm font-medium mb-1">Agents</legend>
+        <div class="space-y-1">
+          {{range .Choices}}
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" name="agent_ids" value="{{.ID}}" class="checkbox checkbox-sm" {{if .Checked}}checked{{end}}>
+            <span class="text-sm">{{.Name}}</span>
+          </label>
+          {{else}}
+          <p class="text-sm text-base-content/60">No agents yet.</p>
+          {{end}}
+        </div>
+      </fieldset>
+
+      <div class="modal-action">
+        <button type="submit" class="btn btn-primary">Save</button>
+        <button type="button" class="btn" onclick="document.getElementById('edit-check-{{.ID}}').close()">Cancel</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{{end}}
+{{end}}

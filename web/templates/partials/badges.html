@@ -1,0 +1,5 @@
+{{define "state_badge"}}
+{{- if eq . "up"}}<span class="badge badge-success badge-sm">up</span>
+{{- else if eq . "down"}}<span class="badge badge-error badge-sm">down</span>
+{{- else}}<span class="badge badge-ghost badge-sm">unknown</span>{{end}}
+{{end}}

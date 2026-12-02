@@ -1,0 +1,36 @@
+{{define "dashboard_table"}}
+<div id="checks-table" hx-get="/partials/dashboard-table" hx-trigger="every 5s" hx-swap="outerHTML">
+  <div class="card bg-base-100 shadow">
+    <div class="card-body p-0">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Check</th>
+            <th>URL</th>
+            <th>State</th>
+            <th>Last result</th>
+            <th class="text-right">Latency</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Checks}}
+          <tr>
+            <td class="font-medium">{{.Name}}</td>
+            <td class="max-w-xs truncate text-base-content/70">{{.URL}}</td>
+            <td>{{template "state_badge" .State}}</td>
+            <td>{{if .HasResult}}{{humanTime .LastResult}}{{else}}<span class="text-base-content/50">never</span>{{end}}</td>
+            <td class="text-right">{{if .HasResult}}{{.LatencyMS}} ms{{else}}-{{end}}</td>
+          </tr>
+          {{else}}
+          <tr>
+            <td colspan="5" class="text-center text-base-content/60 py-6">
+              No checks yet. Add one on the <a class="link" href="/checks">Checks</a> page.
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{{end}}
