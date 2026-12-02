@@ -15,6 +15,7 @@ import (
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/api"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/scheduler"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/web"
 )
 
 // Phase 2 has no admin authentication yet, so the server listens on loopback
@@ -26,6 +27,13 @@ func main() {
 	dbPath := os.Getenv("DB_PATH")
 	if dbPath == "" {
 		dbPath = "/data/monitor.db"
+	}
+
+	// PUBLIC_URL is what the generated agent command points at. Behind the
+	// gateway that is the gateway's public address (section 10).
+	publicURL := os.Getenv("PUBLIC_URL")
+	if publicURL == "" {
+		publicURL = "http://localhost:8080"
 	}
 
 	st, err := store.Open(dbPath)
@@ -42,15 +50,27 @@ func main() {
 
 	sched := scheduler.New(st)
 
+	webServer, err := web.New(st, publicURL)
+	if err != nil {
+		slog.Error("load templates", "err", err)
+		os.Exit(1)
+	}
+
 	cleanupDone := make(chan struct{})
 	go func() {
 		defer close(cleanupDone)
 		sched.CleanupLoop(ctx)
 	}()
 
+	// One mux in front: /api/ goes to the JSON API, everything else to the
+	// HTML pages. Go's mux picks the longest matching pattern.
+	handler := http.NewServeMux()
+	handler.Handle("/api/", api.New(st, sched).Handler())
+	handler.Handle("/", webServer.Handler())
+
 	srv := &http.Server{
 		Addr:    listenAddr,
-		Handler: api.New(st, sched).Handler(),
+		Handler: handler,
 	}
 
 	go func() {
