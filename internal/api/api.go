@@ -11,20 +11,23 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/scheduler"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 )
 
 // maxBodyBytes caps request bodies. These JSON documents are tiny.
 const maxBodyBytes = 1 << 20 // 1 MiB
 
-// Server holds what the handlers need. Right now that is only the store.
+// Server holds what the handlers need.
 type Server struct {
 	store *store.Store
+	sched *scheduler.Scheduler
 }
 
-// New returns an API server that reads and writes through st.
-func New(st *store.Store) *Server {
-	return &Server{store: st}
+// New returns an API server that reads and writes through st and asks sched to
+// recompute check state after each result.
+func New(st *store.Store, sched *scheduler.Scheduler) *Server {
+	return &Server{store: st, sched: sched}
 }
 
 // Handler builds the router.

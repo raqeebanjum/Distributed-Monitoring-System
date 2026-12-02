@@ -9,11 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/scheduler"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 )
-
-// An agent is online if it checked in within this window (PROJECT.md section 8).
-const onlineWindow = 90 * time.Second
 
 // agentResponse adds the computed online flag to the stored row.
 type agentResponse struct {
@@ -38,7 +36,10 @@ func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]agentResponse, 0, len(agents))
 	for _, a := range agents {
-		out = append(out, agentResponse{Agent: a, Online: isOnline(a.LastSeen)})
+		out = append(out, agentResponse{
+			Agent:  a,
+			Online: scheduler.Online(a.LastSeen, time.Now()),
+		})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
@@ -108,18 +109,4 @@ func newAgentKey() (string, error) {
 	}
 
 	return hex.EncodeToString(b), nil
-}
-
-// isOnline reports whether the last_seen timestamp is recent enough.
-func isOnline(lastSeen string) bool {
-	if lastSeen == "" {
-		return false
-	}
-
-	t, err := time.Parse(time.RFC3339, lastSeen)
-	if err != nil {
-		return false
-	}
-
-	return time.Since(t) < onlineWindow
 }

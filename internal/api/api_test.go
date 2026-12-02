@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/model"
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/scheduler"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 )
 
@@ -24,7 +25,7 @@ func newTestHandler(t *testing.T) http.Handler {
 	}
 	t.Cleanup(func() { st.Close() })
 
-	return New(st).Handler()
+	return New(st, scheduler.New(st)).Handler()
 }
 
 // call sends one request and returns the recorder. key is sent as a bearer

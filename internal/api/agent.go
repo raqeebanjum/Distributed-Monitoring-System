@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -116,7 +117,11 @@ func (s *Server) agentResults(w http.ResponseWriter, r *http.Request, agent stor
 		return
 	}
 
-	// Phase 4 recomputes the check's up/down state here.
+	// Recompute this check's state now. The result is already stored, so a
+	// state error is logged instead of failing the agent's request.
+	if err := s.sched.AfterResult(r.Context(), in.CheckID); err != nil {
+		slog.Error("recompute check state", "check_id", in.CheckID, "err", err)
+	}
 
 	w.WriteHeader(http.StatusNoContent)
 }
