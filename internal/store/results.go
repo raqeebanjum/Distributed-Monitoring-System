@@ -36,3 +36,42 @@ func (s *Store) InsertResult(ctx context.Context, agentID int64, r model.Result)
 		r.CheckID, agentID, r.CheckedAt, r.OK, r.StatusCode, r.LatencyMS, r.Error)
 	return err
 }
+
+// LastResult is the newest result for one check, across all its agents. The
+// dashboard uses it for the last-result time and latency columns.
+type LastResult struct {
+	CheckID   int64
+	CheckedAt string
+	LatencyMS int64
+	OK        bool
+}
+
+// LatestResults returns the newest result for every check that has one.
+func (s *Store) LatestResults(ctx context.Context) (map[int64]LastResult, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT check_id, checked_at, COALESCE(latency_ms, 0), ok
+		FROM (
+			SELECT check_id, checked_at, latency_ms, ok,
+			       ROW_NUMBER() OVER (
+			           PARTITION BY check_id
+			           ORDER BY checked_at DESC, id DESC
+			       ) AS rn
+			FROM results
+		)
+		WHERE rn = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	latest := map[int64]LastResult{}
+	for rows.Next() {
+		var lr LastResult
+		if err := rows.Scan(&lr.CheckID, &lr.CheckedAt, &lr.LatencyMS, &lr.OK); err != nil {
+			return nil, err
+		}
+		latest[lr.CheckID] = lr
+	}
+
+	return latest, rows.Err()
+}
