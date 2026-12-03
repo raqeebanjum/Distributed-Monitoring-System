@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+
+FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine AS build
+
+ARG TARGETOS
+ARG TARGETARCH
+
+# The build stage has the CA bundle that the scratch image needs to copy.
+RUN apk add --no-cache ca-certificates
+
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o /out/agent ./cmd/agent
+
+FROM scratch
+
+LABEL org.opencontainers.image.source=https://github.com/raqeebanjum/distributed-monitoring-system
+
+COPY --from=build /out/agent /agent
+# Without this bundle every HTTPS check fails with "certificate signed by
+# unknown authority".
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
+# A numeric non-root user needs no /etc/passwd in a scratch image.
+USER 65532:65532
+
+ENTRYPOINT ["/agent"]

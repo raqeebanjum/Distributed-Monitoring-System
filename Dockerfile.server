@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+
+# Build on the machine's own architecture and cross-compile the Go binary for
+# the target, so an Apple Silicon Mac can build linux/amd64 without emulation.
+FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine AS build
+
+ARG TARGETOS
+ARG TARGETARCH
+
+WORKDIR /src
+
+# Download modules in their own layer so code changes do not repeat it.
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
+
+FROM alpine:3.22
+
+LABEL org.opencontainers.image.source=https://github.com/raqeebanjum/distributed-monitoring-system
+
+RUN apk add --no-cache ca-certificates \
+    && adduser -D -H -u 10001 app \
+    && mkdir -p /data \
+    && chown app:app /data
+
+COPY --from=build /out/server /usr/local/bin/server
+
+USER app
+EXPOSE 6767
+ENTRYPOINT ["/usr/local/bin/server"]
