@@ -166,11 +166,28 @@ func openTestStore(t *testing.T) *store.Store {
 	return st
 }
 
+type notification struct {
+	name   string
+	status string
+	at     time.Time
+}
+
+// fakeNotifier records calls instead of sending them. The scheduler calls it
+// synchronously, so the test can check the slice right away.
+type fakeNotifier struct {
+	calls []notification
+}
+
+func (f *fakeNotifier) Notify(name, status string, at time.Time) {
+	f.calls = append(f.calls, notification{name: name, status: status, at: at})
+}
+
 // TestAfterResultTransitions checks the whole Phase 4 rule against a real
 // database: up, one blip, down after two failures, up again after a success.
 func TestAfterResultTransitions(t *testing.T) {
 	st := openTestStore(t)
-	sched := New(st)
+	notif := &fakeNotifier{}
+	sched := New(st, notif)
 	ctx := context.Background()
 
 	checkID, err := st.CreateCheck(ctx, store.Check{
@@ -227,19 +244,33 @@ func TestAfterResultTransitions(t *testing.T) {
 	}
 
 	steps := []struct {
-		name string
-		ok   bool
-		want string
+		name       string
+		ok         bool
+		want       string
+		wantAlerts int
 	}{
-		{"first success", true, StatusUp},
-		{"one failure is a blip", false, StatusUp},
-		{"second failure goes down", false, StatusDown},
-		{"success goes up again", true, StatusUp},
+		{"first success", true, StatusUp, 0},
+		{"one failure is a blip", false, StatusUp, 0},
+		{"second failure goes down", false, StatusDown, 1},
+		{"success goes up again", true, StatusUp, 2},
 	}
 
 	for _, step := range steps {
 		if got := report(step.ok); got != step.want {
 			t.Errorf("%s: state = %q, want %q", step.name, got, step.want)
 		}
+		if len(notif.calls) != step.wantAlerts {
+			t.Errorf("%s: alerts = %d, want %d", step.name, len(notif.calls), step.wantAlerts)
+		}
+	}
+
+	if len(notif.calls) != 2 {
+		t.Fatalf("alerts = %+v, want exactly two", notif.calls)
+	}
+	if notif.calls[0].name != "example" || notif.calls[0].status != StatusDown {
+		t.Errorf("first alert = %+v, want down for example", notif.calls[0])
+	}
+	if notif.calls[1].status != StatusUp {
+		t.Errorf("second alert = %+v, want up", notif.calls[1])
 	}
 }

@@ -36,7 +36,7 @@ func newTestHandler(t *testing.T) http.Handler {
 	}
 	t.Cleanup(func() { st.Close() })
 
-	return New(st, scheduler.New(st), testAdmin()).Handler()
+	return New(st, scheduler.New(st, nil), testAdmin()).Handler()
 }
 
 // call sends one request with a valid admin session cookie and returns the

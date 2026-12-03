@@ -14,6 +14,7 @@ import (
 
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/api"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/auth"
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/notifier"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/scheduler"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/web"
@@ -71,7 +72,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	sched := scheduler.New(st)
+	notif := notifier.New(os.Getenv("WEBHOOK_URL"), slog.Default())
+	sched := scheduler.New(st, notif)
 
 	webServer, err := web.New(st, publicURL, admin, cookieSecure)
 	if err != nil {
@@ -116,4 +118,7 @@ func main() {
 	// deferred Close closes the database.
 	stop()
 	<-cleanupDone
+
+	// Give an alert that is already in flight a chance to finish.
+	notif.Wait()
 }

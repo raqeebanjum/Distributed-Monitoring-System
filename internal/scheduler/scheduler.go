@@ -25,9 +25,16 @@ const OnlineWindow = 90 * time.Second
 // resultRetention is how long results are kept before the hourly cleanup.
 const resultRetention = 7 * 24 * time.Hour
 
+// Notifier receives alerts for state changes. internal/notifier implements it;
+// tests can use a small fake.
+type Notifier interface {
+	Notify(checkName, status string, at time.Time)
+}
+
 // Scheduler recomputes check state and cleans up old results.
 type Scheduler struct {
-	store *store.Store
+	store    *store.Store
+	notifier Notifier
 
 	// A state update is a read-modify-write. This mutex serialises them, so
 	// two results for the same check arriving together cannot interleave and
@@ -36,9 +43,10 @@ type Scheduler struct {
 	mu sync.Mutex
 }
 
-// New returns a Scheduler that reads and writes through st.
-func New(st *store.Store) *Scheduler {
-	return &Scheduler{store: st}
+// New returns a Scheduler that reads and writes through st and alerts n on
+// up/down changes. n may be nil.
+func New(st *store.Store, n Notifier) *Scheduler {
+	return &Scheduler{store: st, notifier: n}
 }
 
 // AfterResult recomputes one check's state. The API calls it after every
@@ -85,9 +93,19 @@ func (s *Scheduler) AfterResult(ctx context.Context, checkID int64) error {
 		"from", current.Status,
 		"to", next)
 
-	// Phase 9 sends the webhook alert from here on up <-> down changes.
+	// Only real up/down flips alert, so first discovery (unknown -> up) and
+	// an initial failure do not wake anyone up.
+	if s.notifier != nil && isAlertTransition(current.Status, next) {
+		s.notifier.Notify(check.Name, next, now)
+	}
 
 	return nil
+}
+
+// isAlertTransition reports the two changes that deserve a webhook.
+func isAlertTransition(from, to string) bool {
+	return (from == StatusUp && to == StatusDown) ||
+		(from == StatusDown && to == StatusUp)
 }
 
 // Evaluate returns the state a check should have.
