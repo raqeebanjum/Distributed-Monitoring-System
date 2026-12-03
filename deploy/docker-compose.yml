@@ -1,0 +1,36 @@
+name: distributed-monitoring
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: Dockerfile.server
+    image: distributed-monitoring-system-server:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_PATH: /data/monitor.db
+      LISTEN_ADDR: ":6767"
+    volumes:
+      - monitor-data:/data
+    # No ports: the server is reachable only on the Compose network.
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: Dockerfile.gateway
+    image: distributed-monitoring-system-gateway:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      UPSTREAM_URL: http://server:6767
+      LISTEN_ADDR: ":8080"
+    ports:
+      - "8080:8080"
+    depends_on:
+      - server
+
+volumes:
+  monitor-data:
