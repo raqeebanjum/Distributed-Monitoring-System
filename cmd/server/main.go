@@ -1,5 +1,5 @@
 // Command server is the central server: API, scheduler, notifier and web UI.
-// For now it serves the JSON API and runs the state scheduler.
+// It is not the public port; the gateway is (see cmd/gateway).
 package main
 
 import (
@@ -19,12 +19,12 @@ import (
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/web"
 )
 
-// Phase 2 has no admin authentication yet, so the server listens on loopback
-// only: nothing outside this machine can reach it. A later phase makes the
-// address configurable (LISTEN_ADDR) and puts the gateway in front.
-const listenAddr = "127.0.0.1:6767"
-
 func main() {
+	listenAddr := os.Getenv("LISTEN_ADDR")
+	if listenAddr == "" {
+		listenAddr = ":6767"
+	}
+
 	dbPath := os.Getenv("DB_PATH")
 	if dbPath == "" {
 		dbPath = "/data/monitor.db"
