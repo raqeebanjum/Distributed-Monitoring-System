@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/auth"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/scheduler"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 )
@@ -22,12 +23,14 @@ const maxBodyBytes = 1 << 20 // 1 MiB
 type Server struct {
 	store *store.Store
 	sched *scheduler.Scheduler
+	admin *auth.Admin
 }
 
-// New returns an API server that reads and writes through st and asks sched to
-// recompute check state after each result.
-func New(st *store.Store, sched *scheduler.Scheduler) *Server {
-	return &Server{store: st, sched: sched}
+// New returns an API server that reads and writes through st, asks sched to
+// recompute check state after each result, and protects admin routes with the
+// session cookie.
+func New(st *store.Store, sched *scheduler.Scheduler, admin *auth.Admin) *Server {
+	return &Server{store: st, sched: sched, admin: admin}
 }
 
 // Handler builds the router.
@@ -37,16 +40,17 @@ func New(st *store.Store, sched *scheduler.Scheduler) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	// Admin endpoints. No authentication yet; Phase 6 wraps these.
-	mux.HandleFunc("GET /api/checks", s.listChecks)
-	mux.HandleFunc("POST /api/checks", s.createCheck)
-	mux.HandleFunc("PUT /api/checks/{id}", s.updateCheck)
-	mux.HandleFunc("DELETE /api/checks/{id}", s.deleteCheck)
-	mux.HandleFunc("PUT /api/checks/{id}/agents", s.setCheckAgents)
+	// Admin endpoints. adminOnly checks the signed session cookie and answers
+	// 401 when it is missing or invalid.
+	mux.Handle("GET /api/checks", s.adminOnly(s.listChecks))
+	mux.Handle("POST /api/checks", s.adminOnly(s.createCheck))
+	mux.Handle("PUT /api/checks/{id}", s.adminOnly(s.updateCheck))
+	mux.Handle("DELETE /api/checks/{id}", s.adminOnly(s.deleteCheck))
+	mux.Handle("PUT /api/checks/{id}/agents", s.adminOnly(s.setCheckAgents))
 
-	mux.HandleFunc("GET /api/agents", s.listAgents)
-	mux.HandleFunc("POST /api/agents", s.createAgent)
-	mux.HandleFunc("DELETE /api/agents/{id}", s.deleteAgent)
+	mux.Handle("GET /api/agents", s.adminOnly(s.listAgents))
+	mux.Handle("POST /api/agents", s.adminOnly(s.createAgent))
+	mux.Handle("DELETE /api/agents/{id}", s.adminOnly(s.deleteAgent))
 
 	// Agent endpoints. agentOnly checks the bearer key first and passes the
 	// agent it found to the handler.
@@ -55,6 +59,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/agent/heartbeat", s.agentOnly(s.agentHeartbeat))
 
 	return mux
+}
+
+// adminOnly wraps one admin handler with the session check.
+func (s *Server) adminOnly(h http.HandlerFunc) http.Handler {
+	return s.admin.RequireAPI(h)
 }
 
 // writeJSON writes v as the response body with the given status.

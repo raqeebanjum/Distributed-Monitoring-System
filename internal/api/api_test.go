@@ -9,11 +9,22 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/auth"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/model"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/scheduler"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 )
+
+const (
+	testAdminUser = "admin"
+	testAdminPass = "password"
+)
+
+func testAdmin() *auth.Admin {
+	return auth.NewAdmin(testAdminUser, testAdminPass, "0123456789abcdef0123456789abcdef")
+}
 
 // newTestHandler returns a handler backed by a fresh temporary database.
 func newTestHandler(t *testing.T) http.Handler {
@@ -25,12 +36,25 @@ func newTestHandler(t *testing.T) http.Handler {
 	}
 	t.Cleanup(func() { st.Close() })
 
-	return New(st, scheduler.New(st)).Handler()
+	return New(st, scheduler.New(st), testAdmin()).Handler()
 }
 
-// call sends one request and returns the recorder. key is sent as a bearer
-// token when it is not empty; body is sent as JSON when it is not nil.
+// call sends one request with a valid admin session cookie and returns the
+// recorder. key is sent as a bearer token when it is not empty; body is sent
+// as JSON when it is not nil.
 func call(t *testing.T, h http.Handler, method, path, key string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	return do(t, h, method, path, key, body, true)
+}
+
+// callNoCookie is the same but without the session cookie, for testing
+// unauthenticated access and the agent endpoints.
+func callNoCookie(t *testing.T, h http.Handler, method, path, key string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	return do(t, h, method, path, key, body, false)
+}
+
+func do(t *testing.T, h http.Handler, method, path, key string, body any, withCookie bool) *httptest.ResponseRecorder {
 	t.Helper()
 
 	var reader io.Reader
@@ -45,6 +69,11 @@ func call(t *testing.T, h http.Handler, method, path, key string, body any) *htt
 	req := httptest.NewRequest(method, path, reader)
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	if withCookie {
+		admin := testAdmin()
+		token, expiry := admin.NewSession(time.Now())
+		req.AddCookie(admin.Cookie(token, expiry, false))
 	}
 
 	rec := httptest.NewRecorder()
@@ -222,5 +251,72 @@ func TestCreateCheckValidation(t *testing.T) {
 				t.Errorf("code %d, want %d (body %s)", rec.Code, http.StatusBadRequest, rec.Body)
 			}
 		})
+	}
+}
+
+// Admin endpoints are closed without a session cookie.
+func TestAdminEndpointsRequireSession(t *testing.T) {
+	h := newTestHandler(t)
+
+	requests := []struct {
+		method string
+		path   string
+	}{
+		{"GET", "/api/checks"},
+		{"POST", "/api/checks"},
+		{"GET", "/api/agents"},
+		{"POST", "/api/agents"},
+		{"DELETE", "/api/agents/1"},
+	}
+
+	for _, req := range requests {
+		rec := callNoCookie(t, h, req.method, req.path, "", nil)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s: code %d, want %d", req.method, req.path, rec.Code, http.StatusUnauthorized)
+		}
+	}
+}
+
+// A tampered cookie is as good as no cookie.
+func TestTamperedSessionRejected(t *testing.T) {
+	h := newTestHandler(t)
+
+	admin := testAdmin()
+	token, expiry := admin.NewSession(time.Now())
+	cookie := admin.Cookie(token, expiry, false)
+	cookie.Value += "x"
+
+	req := httptest.NewRequest("GET", "/api/checks", nil)
+	req.AddCookie(cookie)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("code %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+}
+
+// Agent endpoints still authenticate with the bearer key alone.
+func TestAgentEndpointsIgnoreAdminSession(t *testing.T) {
+	h := newTestHandler(t)
+
+	rec := call(t, h, "POST", "/api/agents", "", map[string]string{"name": "home"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create agent: code %d, body %s", rec.Code, rec.Body)
+	}
+	var agent struct {
+		Key string `json:"key"`
+	}
+	decode(t, rec, &agent)
+
+	rec = callNoCookie(t, h, "GET", "/api/agent/checks", agent.Key, nil)
+	if rec.Code != http.StatusOK {
+		t.Errorf("agent checks with key only: code %d, want 200", rec.Code)
+	}
+
+	rec = callNoCookie(t, h, "GET", "/api/agent/checks", "wrong", nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("agent checks with wrong key: code %d, want 401", rec.Code)
 	}
 }

@@ -11,25 +11,28 @@ import (
 	"strings"
 	"time"
 
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/auth"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 	webtemplates "github.com/raqeebanjum/distributed-monitoring-system/web"
 )
 
 // Server renders the dashboard, checks and agents pages.
 type Server struct {
-	store     *store.Store
-	publicURL string
-	pages     map[string]*template.Template
-	partials  *template.Template
+	store        *store.Store
+	publicURL    string
+	admin        *auth.Admin
+	cookieSecure bool
+	pages        map[string]*template.Template
+	partials     *template.Template
 }
 
 // New parses the embedded templates. base.html is parsed together with each
 // page, because every page defines its own "content" block.
-func New(st *store.Store, publicURL string) (*Server, error) {
+func New(st *store.Store, publicURL string, admin *auth.Admin, cookieSecure bool) (*Server, error) {
 	funcs := template.FuncMap{"humanTime": humanTime}
 
-	pages := make(map[string]*template.Template, 3)
-	for _, page := range []string{"dashboard", "checks", "agents"} {
+	pages := make(map[string]*template.Template, 4)
+	for _, page := range []string{"dashboard", "checks", "agents", "login"} {
 		t, err := template.New("base").Funcs(funcs).ParseFS(
 			webtemplates.Templates,
 			"templates/base.html",
@@ -51,31 +54,42 @@ func New(st *store.Store, publicURL string) (*Server, error) {
 	}
 
 	return &Server{
-		store:     st,
-		publicURL: strings.TrimRight(publicURL, "/"),
-		pages:     pages,
-		partials:  partials,
+		store:        st,
+		publicURL:    strings.TrimRight(publicURL, "/"),
+		admin:        admin,
+		cookieSecure: cookieSecure,
+		pages:        pages,
+		partials:     partials,
 	}, nil
 }
 
-// Handler builds the page router.
+// Handler builds the page router. Login and logout are public; every other
+// page and action requires a valid session cookie.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /{$}", s.handleDashboard)
-	mux.HandleFunc("GET /checks", s.handleChecks)
-	mux.HandleFunc("POST /checks", s.handleCreateCheck)
-	mux.HandleFunc("POST /checks/{id}", s.handleUpdateCheck)
-	mux.HandleFunc("POST /checks/{id}/delete", s.handleDeleteCheck)
+	mux.HandleFunc("GET /login", s.handleLoginPage)
+	mux.HandleFunc("POST /login", s.handleLogin)
+	mux.HandleFunc("POST /logout", s.handleLogout)
 
-	mux.HandleFunc("GET /agents", s.handleAgents)
-	mux.HandleFunc("POST /agents", s.handleCreateAgent)
-	mux.HandleFunc("POST /agents/{id}/delete", s.handleDeleteAgent)
+	mux.Handle("GET /{$}", s.requireLogin(s.handleDashboard))
+	mux.Handle("GET /checks", s.requireLogin(s.handleChecks))
+	mux.Handle("POST /checks", s.requireLogin(s.handleCreateCheck))
+	mux.Handle("POST /checks/{id}", s.requireLogin(s.handleUpdateCheck))
+	mux.Handle("POST /checks/{id}/delete", s.requireLogin(s.handleDeleteCheck))
 
-	// htmx asks for this every five seconds to refresh the dashboard table.
-	mux.HandleFunc("GET /partials/dashboard-table", s.handleDashboardTable)
+	mux.Handle("GET /agents", s.requireLogin(s.handleAgents))
+	mux.Handle("POST /agents", s.requireLogin(s.handleCreateAgent))
+	mux.Handle("POST /agents/{id}/delete", s.requireLogin(s.handleDeleteAgent))
+
+	mux.Handle("GET /partials/dashboard-table", s.requireLogin(s.handleDashboardTable))
 
 	return mux
+}
+
+// requireLogin wraps one page handler with the session check.
+func (s *Server) requireLogin(h http.HandlerFunc) http.Handler {
+	return s.admin.RequirePage(h)
 }
 
 // render executes a whole page into a buffer first, so a template error still

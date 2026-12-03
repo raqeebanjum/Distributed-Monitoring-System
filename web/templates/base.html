@@ -15,12 +15,17 @@
     <div class="flex-1">
       <a class="btn btn-ghost normal-case text-xl" href="/">Distributed Monitoring</a>
     </div>
-    <div class="flex-none">
+    <div class="flex-none flex items-center gap-2">
+      {{if ne .Nav "login"}}
       <ul class="menu menu-horizontal px-1">
         <li><a href="/" {{if eq .Nav "dashboard"}}class="active"{{end}}>Dashboard</a></li>
         <li><a href="/checks" {{if eq .Nav "checks"}}class="active"{{end}}>Checks</a></li>
         <li><a href="/agents" {{if eq .Nav "agents"}}class="active"{{end}}>Agents</a></li>
       </ul>
+      <form method="post" action="/logout">
+        <button type="submit" class="btn btn-ghost btn-sm">Logout</button>
+      </form>
+      {{end}}
     </div>
   </nav>
 

@@ -1,0 +1,30 @@
+{{define "content"}}
+<div class="flex justify-center pt-16">
+  <div class="card w-full max-w-sm bg-base-100 shadow">
+    <div class="card-body">
+      <h1 class="text-xl font-bold mb-1">Sign in</h1>
+      <p class="text-sm text-base-content/60 mb-4">Distributed Monitoring System</p>
+
+      {{if .Error}}
+      <div class="alert alert-error mb-3">
+        <span>{{.Error}}</span>
+      </div>
+      {{end}}
+
+      <form method="post" action="/login">
+        <label class="block mb-3">
+          <span class="text-sm font-medium">Username</span>
+          <input type="text" name="username" value="{{.Username}}" class="input input-bordered w-full mt-1" autocomplete="username" required autofocus>
+        </label>
+
+        <label class="block mb-4">
+          <span class="text-sm font-medium">Password</span>
+          <input type="password" name="password" class="input input-bordered w-full mt-1" autocomplete="current-password" required>
+        </label>
+
+        <button type="submit" class="btn btn-primary w-full">Log in</button>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}

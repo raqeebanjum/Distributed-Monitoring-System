@@ -10,10 +10,27 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/auth"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/model"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 )
+
+const (
+	testAdminUser = "admin"
+	testAdminPass = "password"
+)
+
+func testAdmin() *auth.Admin {
+	return auth.NewAdmin(testAdminUser, testAdminPass, "0123456789abcdef0123456789abcdef")
+}
+
+func sessionCookie() *http.Cookie {
+	admin := testAdmin()
+	token, expiry := admin.NewSession(time.Now())
+	return admin.Cookie(token, expiry, false)
+}
 
 func newTestServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
@@ -28,7 +45,7 @@ func newTestServer(t *testing.T) (*Server, *store.Store) {
 		}
 	})
 
-	srv, err := New(st, "http://example.test")
+	srv, err := New(st, "http://example.test", testAdmin(), false)
 	if err != nil {
 		t.Fatalf("new web server: %v", err)
 	}
@@ -38,9 +55,22 @@ func newTestServer(t *testing.T) (*Server, *store.Store) {
 
 func postForm(t *testing.T, srv *Server, path string, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
+	return doPost(t, srv, path, form, true)
+}
+
+func postFormNoCookie(t *testing.T, srv *Server, path string, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	return doPost(t, srv, path, form, false)
+}
+
+func doPost(t *testing.T, srv *Server, path string, form url.Values, withCookie bool) *httptest.ResponseRecorder {
+	t.Helper()
 
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if withCookie {
+		req.AddCookie(sessionCookie())
+	}
 
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -50,8 +80,22 @@ func postForm(t *testing.T, srv *Server, path string, form url.Values) *httptest
 
 func get(t *testing.T, srv *Server, path string) *httptest.ResponseRecorder {
 	t.Helper()
+	return doGet(t, srv, path, true)
+}
+
+func getNoCookie(t *testing.T, srv *Server, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	return doGet(t, srv, path, false)
+}
+
+func doGet(t *testing.T, srv *Server, path string, withCookie bool) *httptest.ResponseRecorder {
+	t.Helper()
 
 	req := httptest.NewRequest(http.MethodGet, path, nil)
+	if withCookie {
+		req.AddCookie(sessionCookie())
+	}
+
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 
@@ -254,5 +298,133 @@ func TestDeleteCheckFromForm(t *testing.T) {
 	}
 	if len(checks) != 0 {
 		t.Errorf("checks = %+v after delete, want none", checks)
+	}
+}
+
+// Every page and every action is closed without a session cookie.
+func TestPagesRequireLogin(t *testing.T) {
+	srv, st := newTestServer(t)
+
+	for _, path := range []string{"/", "/checks", "/agents", "/partials/dashboard-table"} {
+		rec := getNoCookie(t, srv, path)
+		if rec.Code != http.StatusSeeOther {
+			t.Errorf("GET %s: status = %d, want %d", path, rec.Code, http.StatusSeeOther)
+		}
+		if loc := rec.Header().Get("Location"); loc != "/login" {
+			t.Errorf("GET %s: Location = %q, want /login", path, loc)
+		}
+	}
+
+	rec := postFormNoCookie(t, srv, "/checks", url.Values{
+		"name": {"example"},
+		"url":  {"https://example.com"},
+	})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("POST /checks: status = %d, want %d", rec.Code, http.StatusSeeOther)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/login" {
+		t.Errorf("POST /checks: Location = %q, want /login", loc)
+	}
+
+	checks, err := st.ListChecks(context.Background())
+	if err != nil {
+		t.Fatalf("list checks: %v", err)
+	}
+	if len(checks) != 0 {
+		t.Errorf("unauthenticated POST created %d checks", len(checks))
+	}
+}
+
+func TestLoginFlow(t *testing.T) {
+	srv, _ := newTestServer(t)
+
+	rec := getNoCookie(t, srv, "/login")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /login: status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "Sign in") {
+		t.Error("login page has no form")
+	}
+
+	// Wrong password: 401, an error message, and no cookie.
+	rec = postFormNoCookie(t, srv, "/login", url.Values{
+		"username": {testAdminUser},
+		"password": {"wrong"},
+	})
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong password: status = %d, want 401", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "Wrong username or password.") {
+		t.Error("wrong password did not show the error message")
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			t.Error("failed login set a session cookie")
+		}
+	}
+
+	// Correct password: 303 to the dashboard and a session cookie.
+	rec = postFormNoCookie(t, srv, "/login", url.Values{
+		"username": {testAdminUser},
+		"password": {testAdminPass},
+	})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("correct password: status = %d, want %d", rec.Code, http.StatusSeeOther)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/" {
+		t.Errorf("correct password: Location = %q, want /", loc)
+	}
+
+	var session *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("login did not set a session cookie")
+	}
+	if !session.HttpOnly || session.Path != "/" || session.SameSite != http.SameSiteLaxMode || session.Secure {
+		t.Errorf("cookie flags = %+v, want HttpOnly, Path=/, SameSite=Lax, not Secure", session)
+	}
+	if session.MaxAge != 24*60*60 {
+		t.Errorf("MaxAge = %d, want 86400", session.MaxAge)
+	}
+
+	// The cookie grants access to the dashboard.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(session)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("dashboard with cookie: status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "Dashboard") {
+		t.Error("dashboard with cookie did not render the page")
+	}
+}
+
+func TestLogoutClearsCookie(t *testing.T) {
+	srv, _ := newTestServer(t)
+
+	rec := postFormNoCookie(t, srv, "/logout", url.Values{})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusSeeOther)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/login" {
+		t.Errorf("Location = %q, want /login", loc)
+	}
+
+	var session *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("logout did not set a session cookie")
+	}
+	if session.Value != "" || session.MaxAge != -1 {
+		t.Errorf("logout cookie = %+v, want empty value and MaxAge -1", session)
 	}
 }

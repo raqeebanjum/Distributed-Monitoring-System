@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/api"
+	"github.com/raqeebanjum/distributed-monitoring-system/internal/auth"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/scheduler"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/store"
 	"github.com/raqeebanjum/distributed-monitoring-system/internal/web"
@@ -36,6 +37,28 @@ func main() {
 		publicURL = "http://localhost:8080"
 	}
 
+	// The server refuses to start without an admin account and a secret long
+	// enough to make guessing a cookie signature pointless.
+	adminUser := os.Getenv("ADMIN_USER")
+	adminPassword := os.Getenv("ADMIN_PASSWORD")
+	sessionSecret := os.Getenv("SESSION_SECRET")
+
+	if adminUser == "" {
+		slog.Error("ADMIN_USER is required")
+		os.Exit(1)
+	}
+	if adminPassword == "" {
+		slog.Error("ADMIN_PASSWORD is required")
+		os.Exit(1)
+	}
+	if len(sessionSecret) < 32 {
+		slog.Error("SESSION_SECRET is required and must be at least 32 characters")
+		os.Exit(1)
+	}
+
+	cookieSecure := os.Getenv("COOKIE_SECURE") == "true"
+	admin := auth.NewAdmin(adminUser, adminPassword, sessionSecret)
+
 	st, err := store.Open(dbPath)
 	if err != nil {
 		slog.Error("open database", "path", dbPath, "err", err)
@@ -50,7 +73,7 @@ func main() {
 
 	sched := scheduler.New(st)
 
-	webServer, err := web.New(st, publicURL)
+	webServer, err := web.New(st, publicURL, admin, cookieSecure)
 	if err != nil {
 		slog.Error("load templates", "err", err)
 		os.Exit(1)
@@ -65,7 +88,7 @@ func main() {
 	// One mux in front: /api/ goes to the JSON API, everything else to the
 	// HTML pages. Go's mux picks the longest matching pattern.
 	handler := http.NewServeMux()
-	handler.Handle("/api/", api.New(st, sched).Handler())
+	handler.Handle("/api/", api.New(st, sched, admin).Handler())
 	handler.Handle("/", webServer.Handler())
 
 	srv := &http.Server{
